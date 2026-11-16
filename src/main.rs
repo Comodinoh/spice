@@ -654,9 +654,9 @@ mod tests {
     fn test_lexer_punctuation() {
         let mut lexer = Lexer::new();
 
-        let tokens = lexer.tokenize("(()) {{
+        let tokens = lexer.tokenize("", "(()) {{
                 ,;
-         }}").unwrap_or_else(|e| panic!(e.into::<String>()));
+         }}").unwrap_or_else(|e| panic!("{}", String::from(e)));
 
         let expected_tokens = vec![
             Token::new(TokenKind::OpenParen,1, 1,"("),
@@ -680,7 +680,7 @@ mod tests {
     fn test_lexer_identifiers() {
         let mut lexer = Lexer::new();
 
-        let tokens = lexer.tokenize("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_ ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyzZ1234567890_ _ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyzZ1234567890 _abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890").unwrap_or_else(|e| panic!(e.into::<String>()));
+        let tokens = lexer.tokenize("", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_ ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyzZ1234567890_ _ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyzZ1234567890 _abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890").unwrap_or_else(|e| panic!("{}", String::from(e)));
 
         let expected_tokens = vec![
             Token::new(TokenKind::Identifier,1, 1,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_"),
@@ -691,14 +691,14 @@ mod tests {
 
         assert_eq!(tokens, expected_tokens);
 
-        lexer.tokenize("1234567890abcdfghhijklm_").unwrap_err();
+        lexer.tokenize("", "1234567890abcdfghhijklm_").unwrap_err();
     }
 
     #[test]
     fn test_lexer_numbers() {
         let mut lexer = Lexer::new();
 
-        let tokens = lexer.tokenize("1234567890 123456_7890").unwrap_or_else(|e| panic!(e.into::<String>()));
+        let tokens = lexer.tokenize("", "1234567890 123456_7890").unwrap_or_else(|e| panic!("{}", String::from(e)));
 
         let expected_tokens = vec![
             Token::new(TokenKind::IntegerLiteral,1, 1,"1234567890"),
@@ -712,7 +712,7 @@ mod tests {
     fn test_lexer_operators() {
         let mut lexer = Lexer::new();
 
-        let tokens = lexer.tokenize("+-*/==!=<><=>=").unwrap_or_else(|e| panic!(e.into::<String>()));
+        let tokens = lexer.tokenize("", "+-*/==!=<><=>=").unwrap_or_else(|e| panic!("{}", String::from(e)));
 
         let expected_tokens = vec![
             Token::new(TokenKind::Operator(OperatorKind::Plus),1, 1,"+"),
