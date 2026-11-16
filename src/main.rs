@@ -1,11 +1,52 @@
 use std::collections::HashMap;
-use std::fs::File;
 
 #[derive(Clone, Debug)]
 pub enum LexerError<'a> {
     UnknownToken(&'a str, usize, usize, String),
     DigitAtIdentifierStart(&'a str, usize, usize, String),
+    UnterminatedComment(&'a str, usize, usize),
+    UnterminatedStringLiteral(&'a str, usize, usize),
+    UnknownEscapeSequence(&'a str, usize, usize, String),
     UnexpectedEOF(&'a str, usize, usize),
+}
+
+impl<'a> From<LexerError<'a>> for String {
+    fn from(err: LexerError<'a>) -> String {
+        match err {
+            LexerError::UnknownToken(file, line, column, expr) => {
+                format!("ERROR: {file}:{line}:{column}: Unknown token '{expr}'")
+            },
+            LexerError::DigitAtIdentifierStart(file, line, column, expr) => {
+                format!("ERROR: {file}:{line}:{column}: Identifiers like '{expr}' cannot start with digits")
+            },
+            LexerError::UnterminatedComment(file, line, column) => {
+                format!("ERROR: {file}:{line}:{column}: Comment not closed properly")
+            }
+            LexerError::UnterminatedStringLiteral(file, line, column) => {
+                format!("ERROR: {file}:{line}:{column}: String Literal not closed properly")
+            },
+            LexerError::UnknownEscapeSequence(file, line, column, seq) => {
+                format!("ERROR: {file}:{line}:{column}-{}: Unknown escape sequence '{seq}'", column + 1)
+            }
+            LexerError::UnexpectedEOF(file, line, column) => {
+                format!("ERROR: {file}:{line}:{column}: Unexpected EOF")
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum EscapeSeqKind {
+    Bell,
+    Backspace,
+    Tab,
+    Newline,
+    VerticalTab,
+    FormFeed,
+    CarriageReturn,
+    Escape,
+    Backslash,
+    DoubleQuote
 }
 
 #[derive(Debug, PartialEq)]
@@ -26,6 +67,7 @@ pub enum OperatorKind {
     Star,
     Slash,
     Not,
+    Assignment,
     Equality,
     Inequality,
     Greater,
@@ -37,11 +79,15 @@ pub enum OperatorKind {
 #[derive(Debug, PartialEq)]
 pub enum TokenKind {
     IntegerLiteral,
+    FloatingLiteral,
+    StringLiteral(bool),
     Keyword(KeywordKind),
     Operator(OperatorKind),
-    OpenBracket,
-    ClosedBracket,
+    OpenBrace,
+    ClosedBrace,
     Semicolon,
+    DoubleColon,
+    Arrow,
     Comma,
     OpenParen,
     ClosedParen,
@@ -72,10 +118,6 @@ trait Operator {
     fn get_operator_kind(&self) -> Option<OperatorKind>;
 }
 
-trait ConditionalOperator {
-    fn is_conditional_operator(&self) -> bool;
-}
-
 trait Keyword {
     fn get_keyword_kind(&self) -> Option<KeywordKind>;
 }
@@ -85,18 +127,58 @@ trait Identifier {
     fn is_identifier_continue(&self) -> bool;
 }
 
-trait Number {
-    fn is_number(&self) -> bool;
+trait EscapeSeq {
+    fn get_escape_seq_kind(&self) -> Option<EscapeSeqKind>;
 }
 
-impl Number for str {
-    fn is_number(&self) -> bool {
+trait Integer {
+    fn is_integer(&self) -> bool;
+}
+
+trait Floating {
+    fn is_floating(&self) -> bool;
+}
+
+impl Integer for str {
+    fn is_integer(&self) -> bool {
+        let mut last = '\0';
         for c in self.chars() {
+            last = c;
             if !c.is_ascii_digit() && c != '_' {
                 return false;
             }
         }
-        return true;
+
+        last != '_'
+    }
+}
+
+impl Floating for str {
+    fn is_floating(&self) -> bool {
+        let mut found_dot = -1;
+        let mut first = '\0';
+        let mut last = '\0';
+        for (i, c) in self.char_indices() {
+            if first == '\0' {
+                first = c;
+            }
+
+            last = c;
+            if !c.is_ascii_digit()  {
+                if c != '.' || found_dot != -1 {
+                    return false;
+                } else {
+                    found_dot = i as isize;
+                }
+            }
+        }
+
+
+        !matches!(last, '.' | '_')
+            && !matches!(first, '.' | '_')
+            && found_dot != -1
+            && self.as_bytes()[found_dot as usize + 1] != b'_'
+            && self.as_bytes()[found_dot as usize - 1] != b'_'
     }
 }
 
@@ -107,6 +189,7 @@ impl Operator for str {
             "-" => Some(OperatorKind::Minus),
             "*" => Some(OperatorKind::Star),
             "/" => Some(OperatorKind::Slash),
+            "=" => Some(OperatorKind::Assignment),
             "==" => Some(OperatorKind::Equality),
             "!=" => Some(OperatorKind::Inequality),
             ">" => Some(OperatorKind::Greater),
@@ -117,12 +200,6 @@ impl Operator for str {
             _ => None
         }
     }
-    // fn is_operator(&self) -> bool {
-    //     match self.as_str() {
-    //         "+" | "-" | "*" | "/" | "^" | "%" | "&" | "|"  => true,
-    //         _ => false,
-    //     }
-    // }
 }
 
 impl Keyword for str {
@@ -135,6 +212,24 @@ impl Keyword for str {
             "if" => Some(KeywordKind::If),
             "else" => Some(KeywordKind::Else),
             "proc" => Some(KeywordKind::Proc),
+            _ => None,
+        }
+    }
+}
+
+impl EscapeSeq for str {
+    fn get_escape_seq_kind(&self) -> Option<EscapeSeqKind> {
+        match self {
+            "\\a" => Some(EscapeSeqKind::Bell),
+            "\\b" => Some(EscapeSeqKind::Backspace),
+            "\\t" => Some(EscapeSeqKind::Tab),
+            "\\n" => Some(EscapeSeqKind::Newline),
+            "\\v" => Some(EscapeSeqKind::VerticalTab),
+            "\\f" => Some(EscapeSeqKind::FormFeed),
+            "\\r" => Some(EscapeSeqKind::CarriageReturn),
+            "\\e" => Some(EscapeSeqKind::Escape),
+            "\\\\" => Some(EscapeSeqKind::Backslash),
+            "\\\"" => Some(EscapeSeqKind::DoubleQuote),
             _ => None,
         }
     }
@@ -220,7 +315,7 @@ impl<'a> Lexer<'a> {
         Some(&self.current_source[start..end])
     }
 
-    pub fn tokenize(&mut self, src: &'a str) -> Result<Vec<Token<'a>>, LexerError<'a>> {
+    pub fn tokenize(&mut self, file: &'a str, src: &'a str) -> Result<Vec<Token<'a>>, LexerError<'a>> {
         let mut result = vec![];
 
         self.pos = 0;
@@ -234,15 +329,120 @@ impl<'a> Lexer<'a> {
                 Some(p) => p,
                 None => return Ok(result)
             };
-            
-            if current == '\n' {
-                self.seek(1);
 
-                line += 1;
-                line_start = self.pos;
-                
-                continue;
+            match current {
+                 '\n' => {
+                    self.seek(1);
+
+                    line += 1;
+                    line_start = self.pos;
+
+                    continue;
+                },
+                 '/' => {
+                    match self.peek(1) {
+                        Some('/') => {
+                            self.consume_if(|c| c != '\n');
+                            continue;
+                        },
+                        Some('*') => {
+                            self.seek(2);
+                            let mut depth = 1;
+                            let mut comment_line = line;
+                            let mut comment_line_start = line_start;
+
+                            let mut comment_start = self.pos;
+
+                            while depth != 0 {
+                                match (self.peek(0), self.peek(1)) {
+                                    (None, _) | (_, None) => {return Err(
+                                        LexerError::UnterminatedComment(
+                                            src,
+                                            comment_line,
+                                            comment_start - comment_line_start + 1,
+                                        )
+                                    );},
+                                    (Some('/'), Some('*')) => {
+                                        depth += 1;
+                                        comment_start = self.pos;
+                                        self.seek(2);
+
+                                        comment_line = line;
+                                        comment_line_start = line_start;
+                                    },
+                                    (Some('*'), Some('/')) => {
+                                        depth -= 1;
+                                        self.seek(2);
+                                    },
+                                    (Some('\n'), _) => {self.seek(1); line += 1; line_start = self.pos;},
+                                    _ => { self.seek(1); },
+                                }
+                            }
+
+                            continue;
+                        }
+                        _ => {}
+                    }
+                },
+                '"' => {
+                    self.seek(1);
+                    let start = self.pos;
+
+                    let mut has_escape_seq = false;
+
+                    // We scan the input stream with 2 characters of lookahead
+                    // to look for escape sequences or the " string terminator
+                    loop {
+                        match (self.peek(0), self.peek(1)) {
+                            (None, _) => return Err(
+                                LexerError::UnterminatedStringLiteral(
+                                    file,
+                                    line,
+                                    start - line_start + 1
+                                )
+                            ),
+                            (Some('\\'), Some(_)) => {
+                                let expr = &self.current_source[self.pos..(self.pos+2)];
+                                let kind = expr.get_escape_seq_kind();
+
+                                let start = self.pos;
+
+                                if kind.is_none() {
+                                    return Err(LexerError::UnknownEscapeSequence(
+                                        file,
+                                        line,
+                                        start - line_start + 1,
+                                        String::from(expr),
+                                    ));
+                                }
+
+                                has_escape_seq = true;
+
+                                self.seek(2);
+                            }
+                            (Some('"'), _) => {
+                                self.seek(1);
+                                break;
+                            }
+                            (Some(_), _)=> {
+                                self.seek(1);
+                            }
+                        }
+                    }
+
+                    println!("{:?}", &self.current_source[start..(self.pos-1)]);
+                    result.push(Token::new(
+                        TokenKind::StringLiteral(has_escape_seq),
+                        line,
+                        start - line_start + 1,
+                        &self.current_source[start..(self.pos-1)],
+                    ));
+                    continue;
+                }
+
+                _ => {}
             }
+
 
             if current.is_whitespace() {
                 self.seek(1);
@@ -250,12 +450,13 @@ impl<'a> Lexer<'a> {
             }
 
             let single_tok = match current {
-                '{' => Some(TokenKind::OpenBracket),
-                '}' => Some(TokenKind::ClosedBracket),
+                '{' => Some(TokenKind::OpenBrace),
+                '}' => Some(TokenKind::ClosedBrace),
                 '(' => Some(TokenKind::OpenParen),
                 ')' => Some(TokenKind::ClosedParen),
                 ';' => Some(TokenKind::Semicolon),
                 ',' => Some(TokenKind::Comma),
+                ':' => Some(TokenKind::DoubleColon),
                 _ => None,
             };
 
@@ -278,17 +479,20 @@ impl<'a> Lexer<'a> {
             if current.is_ascii_digit() {
                 let start = self.pos;
                 expr = self.consume_if(|c|
-                        !c.is_whitespace() && (c.is_ascii_digit() || c.is_identifier_first())
+                        !c.is_whitespace() && (c.is_ascii_digit() || c.is_identifier_first() || c == '.')
                 ).unwrap_or_else(|| "");
 
                 let column = start - line_start + 1;
 
-                if !expr.is_number() {
-                    return Err(LexerError::DigitAtIdentifierStart(self.current_source, line, column, String::from(expr)));
+                if !expr.is_integer() && !expr.is_floating() {
+                    return Err(LexerError::DigitAtIdentifierStart(file, line, column, String::from(expr)));
                 }
 
                 result.push(Token::new(
-                    TokenKind::IntegerLiteral,
+                    if expr.is_integer()
+                        {TokenKind::IntegerLiteral}
+                    else
+                        {TokenKind::FloatingLiteral},
                     line,
                     column,
                     expr,
@@ -331,7 +535,7 @@ impl<'a> Lexer<'a> {
                     continue;
                 }
 
-                return Err(LexerError::UnknownToken(self.current_source, line, start - line_start + 1, String::from(expr)));
+                return Err(LexerError::UnknownToken(file, line, start - line_start + 1, String::from(expr)));
             }
 
             if let Some(expr) = self.consume(2) {
@@ -340,6 +544,17 @@ impl<'a> Lexer<'a> {
                 if let Some(kind) = kind {
                     result.push(Token::new(
                         TokenKind::Operator(kind),
+                        line,
+                        (self.pos - 2) - line_start + 1,
+                        expr
+                    ));
+
+                    continue;
+                }
+
+                if expr == "->" {
+                    result.push(Token::new(
+                        TokenKind::Arrow,
                         line,
                         (self.pos - 2) - line_start + 1,
                         expr
@@ -375,25 +590,6 @@ impl<'a> Lexer<'a> {
     }
 }
 
-pub fn panic_lexer_err(err: LexerError) -> !{
-    match err {
-        LexerError::UnknownToken(source, line, column, expr) => {
-            panic!("Unknown token {expr} at line {line} column {column} of original input:\n{}", source);
-        },
-        LexerError::DigitAtIdentifierStart(source, line, column, expr) => {
-            panic!("Identifiers like {expr} cannot start with digits at line {line} column {column} of original input:\n{}", source);
-        },
-        LexerError::UnexpectedEOF(source, line, column) => {
-            panic!("Unexpected EOF encountered at line {line} column {column} of original input:\n{}", source);
-        }
-    }
-}
-
-pub fn print_err(err: LexerError) -> !{
-    eprintln!("ERROR: {err:?}");
-    std::process::exit(1);
-}
-
 struct Parser {
     
 }
@@ -407,7 +603,7 @@ fn main() {
         .collect();
 
     if args.len() < 2 {
-        eprintln!("Usage: {} <files>", args[0]);
+        eprintln!("ERROR: Usage: {} <files>", args[0]);
 
         std::process::exit(1);
     }
@@ -419,19 +615,19 @@ fn main() {
         file_contents.insert(filename.clone(), match std::fs::read_to_string(&filename) {
             Ok(result) => result,
             Err(e) => match e.kind() {
-                std::io::ErrorKind::NotFound => {eprintln!("File {filename} not found"); return}
-                _ => panic!("Error opening file {filename}: {e}")
+                std::io::ErrorKind::NotFound => {eprintln!("ERROR: File {filename} not found"); return}
+                _ => panic!("ERROR: Cannot open file {filename}: {e}")
             }
         });
     }
 
     for (name, content) in &file_contents {
-        let tokens = lexer.tokenize(&content)
-            .unwrap_or_else(|e| print_err(e));
-        println!("{name}: {tokens:#?}");
+        let tokens = lexer.tokenize(name, &content)
+            .unwrap_or_else(|e| { eprintln!("{}", String::from(e)); std::process::exit(1); });
+        for token in tokens {
+            println!("{name}: {token:?}");
+        }
     }
-
-
 }
 
 #[cfg(test)]
@@ -439,26 +635,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_is_floating() {
+        assert!("1234567890.1234567890".is_floating());
+        assert!("0.1234567890".is_floating());
+        assert!(!"1234567890.1234567890.123456890".is_floating());
+        assert!(!"123567890sadc.1234567890".is_floating());
+    }
+
+    #[test]
+    fn test_is_integer() {
+        assert!("1234567890".is_integer());
+        assert!(!"1234567890.1234567890".is_integer());
+        assert!(!"0.1234567890".is_integer());
+        assert!(!"123567890a".is_integer());
+    }
+
+    #[test]
     fn test_lexer_punctuation() {
         let mut lexer = Lexer::new();
 
         let tokens = lexer.tokenize("(()) {{
                 ,;
-         }}").unwrap_or_else(|e| panic_lexer_err(e));
+         }}").unwrap_or_else(|e| panic!(e.into::<String>()));
 
         let expected_tokens = vec![
             Token::new(TokenKind::OpenParen,1, 1,"("),
             Token::new(TokenKind::OpenParen,1, 2,"("),
             Token::new(TokenKind::ClosedParen,1, 3,")"),
             Token::new(TokenKind::ClosedParen,1, 4,")"),
-            Token::new(TokenKind::OpenBracket,1, 6,"{"),
-            Token::new(TokenKind::OpenBracket,1, 7,"{"),
+            Token::new(TokenKind::OpenBrace, 1, 6, "{"),
+            Token::new(TokenKind::OpenBrace, 1, 7, "{"),
 
             Token::new(TokenKind::Comma,2, 17,","),
             Token::new(TokenKind::Semicolon,2, 18,";"),
 
-            Token::new(TokenKind::ClosedBracket,3, 10,"}"),
-            Token::new(TokenKind::ClosedBracket,3, 11,"}"),
+            Token::new(TokenKind::ClosedBrace, 3, 10, "}"),
+            Token::new(TokenKind::ClosedBrace, 3, 11, "}"),
         ];
 
         assert_eq!(tokens, expected_tokens);
@@ -468,7 +680,7 @@ mod tests {
     fn test_lexer_identifiers() {
         let mut lexer = Lexer::new();
 
-        let tokens = lexer.tokenize("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_ ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyzZ1234567890_ _ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyzZ1234567890 _abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890").unwrap_or_else(|e| panic_lexer_err(e));
+        let tokens = lexer.tokenize("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_ ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyzZ1234567890_ _ABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmnopqrstuvwxyzZ1234567890 _abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890").unwrap_or_else(|e| panic!(e.into::<String>()));
 
         let expected_tokens = vec![
             Token::new(TokenKind::Identifier,1, 1,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_"),
@@ -486,7 +698,7 @@ mod tests {
     fn test_lexer_numbers() {
         let mut lexer = Lexer::new();
 
-        let tokens = lexer.tokenize("1234567890 123456_7890").unwrap_or_else(|e| panic_lexer_err(e));
+        let tokens = lexer.tokenize("1234567890 123456_7890").unwrap_or_else(|e| panic!(e.into::<String>()));
 
         let expected_tokens = vec![
             Token::new(TokenKind::IntegerLiteral,1, 1,"1234567890"),
@@ -500,7 +712,7 @@ mod tests {
     fn test_lexer_operators() {
         let mut lexer = Lexer::new();
 
-        let tokens = lexer.tokenize("+-*/==!=<><=>=").unwrap_or_else(|e| panic_lexer_err(e));
+        let tokens = lexer.tokenize("+-*/==!=<><=>=").unwrap_or_else(|e| panic!(e.into::<String>()));
 
         let expected_tokens = vec![
             Token::new(TokenKind::Operator(OperatorKind::Plus),1, 1,"+"),

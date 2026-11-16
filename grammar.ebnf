@@ -1,13 +1,13 @@
 DIGIT = "0".."9";
-BINARY_DIGIT = "0" | "1";
-HEXADECIMAL_DIGIT = DIGIT | "a".."f" | "A".."F";
+BINARY_DIGIT = "0" | "1" ;
+HEXADECIMAL_DIGIT = DIGIT | "a".."f" | "A".."F" ;
 
-LETTER = "a".."z" | "A".."Z" | "_";
+LETTER = "a".."z" | "A".."Z" | "_" ;
 
 ESCAPE_SEQUENCE = "\" ( "a" | "b" | "e" | "f" | "n" | "r" | "t" | "v"
-                      | "\\" | '"' | "'" );
+                      | "\" | """ | "'" ) ;
 
-CHAR = ANY_CHAR - ( "'" | "\" | NEWLINE );
+CHAR = ANY_CHAR - ( "'" | "\" | NEWLINE) ;
 STRING_CHAR = ANY_CHAR - ( '"' | "\" | NEWLINE ); 
 
 /* Actual Tokens */
@@ -25,7 +25,7 @@ FLOAT_LITERAL = DIGIT {DIGIT} "." DIGIT {DIGIT};
 BOOLEAN_LITERAL = TRUE | FALSE;
 
 CHAR_LITERAL = "'" ( CHAR | ESCAPE_SEQUENCE ) "'";
-STRING_LITERAL = '"' { STRING_CHAR | ESCAPE_SEQUENCE } '"';
+STRING_LITERAL = '"' { STRING_CHAR | SCAPE_SEQUENCE } '"';
 
 KEYWORD = LET | ELSE | IF | PROC | FOR | RETURN | TRUE | FALSE;
 
