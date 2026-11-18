@@ -430,7 +430,6 @@ impl<'a> Lexer<'a> {
                         }
                     }
 
-                    println!("{:?}", &self.current_source[start..(self.pos-1)]);
                     result.push(Token::new(
                         TokenKind::StringLiteral(has_escape_seq),
                         line,
