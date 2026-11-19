@@ -4,6 +4,8 @@ use std::collections::HashMap;
 pub enum LexerError<'a> {
     UnknownToken(&'a str, usize, usize, String),
     DigitAtIdentifierStart(&'a str, usize, usize, String),
+    InvalidBinaryLiteral(&'a str, usize, usize, String),
+    InvalidHexadecimalLiteral(&'a str, usize, usize, String),
     UnterminatedComment(&'a str, usize, usize),
     UnterminatedStringLiteral(&'a str, usize, usize),
     UnknownEscapeSequence(&'a str, usize, usize, String),
@@ -18,6 +20,12 @@ impl<'a> From<LexerError<'a>> for String {
             },
             LexerError::DigitAtIdentifierStart(file, line, column, expr) => {
                 format!("ERROR: {file}:{line}:{column}: Identifiers like '{expr}' cannot start with digits")
+            },
+            LexerError::InvalidBinaryLiteral(file, line, column, expr) => {
+                format!("ERROR: {file}:{line}:{column}: Invalid binary literal '{expr}'")
+            },
+            LexerError::InvalidHexadecimalLiteral(file, line, column, expr) => {
+                format!("ERROR: {file}:{line}:{column}: Invalid hexadecimal literal '{expr}'")
             },
             LexerError::UnterminatedComment(file, line, column) => {
                 format!("ERROR: {file}:{line}:{column}: Comment not closed properly")
@@ -77,8 +85,15 @@ pub enum OperatorKind {
 }
 
 #[derive(Debug, PartialEq)]
+pub enum IntegerLiteralKind {
+    Decimal,
+    Binary,
+    Hexadecimal,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum TokenKind {
-    IntegerLiteral,
+    IntegerLiteral(usize, IntegerLiteralKind),
     FloatingLiteral,
     StringLiteral(bool),
     Keyword(KeywordKind),
@@ -133,6 +148,8 @@ trait EscapeSeq {
 
 trait Integer {
     fn is_integer(&self) -> bool;
+    fn is_integer_hex(&self) -> bool;
+    fn is_integer_bin(&self) -> bool;
 }
 
 trait Floating {
@@ -145,6 +162,31 @@ impl Integer for str {
         for c in self.chars() {
             last = c;
             if !c.is_ascii_digit() && c != '_' {
+                return false;
+            }
+        }
+
+        last != '_'
+    }
+
+    
+    fn is_integer_hex(&self) -> bool {
+        let mut last = '\0';
+        for c in self.chars() {
+            last = c;
+            if !c.is_ascii_digit() && !matches!(c, 'a'..='f'|'A'..='F') && c != '_' {
+                return false;
+            }
+        }
+
+        last != '_'
+    }
+    
+    fn is_integer_bin(&self) -> bool {
+        let mut last = '\0';
+        for c in self.chars() {
+            last = c;
+            if c != '0' && c != '1' && c != '_' {
                 return false;
             }
         }
@@ -475,30 +517,94 @@ impl<'a> Lexer<'a> {
 
             let expr;
 
-            if current.is_ascii_digit() {
+            /*
+             *  INTEGERS & FLOATS
+             */
+            
+            if current.is_ascii_digit(){
+                let int_kind = match self.peek(1) {
+                    Some('x') => IntegerLiteralKind::Hexadecimal,
+                    Some('b') => IntegerLiteralKind::Binary,
+                    _ => IntegerLiteralKind::Decimal,
+                };
+
                 let start = self.pos;
-                expr = self.consume_if(|c|
-                        !c.is_whitespace() && (c.is_ascii_digit() || c.is_identifier_first() || c == '.')
-                ).unwrap_or_else(|| "");
-
-                let column = start - line_start + 1;
-
-                if !expr.is_integer() && !expr.is_floating() {
-                    return Err(LexerError::DigitAtIdentifierStart(file, line, column, String::from(expr)));
+                let mut start_num = 0usize;
+                
+                if matches!(int_kind, IntegerLiteralKind::Hexadecimal | IntegerLiteralKind::Binary) {
+                    self.seek(2);
+                    start_num = 2usize;
                 }
 
-                result.push(Token::new(
-                    if expr.is_integer()
-                        {TokenKind::IntegerLiteral}
-                    else
-                        {TokenKind::FloatingLiteral},
-                    line,
-                    column,
-                    expr,
-                ));
+                match int_kind {
+                    IntegerLiteralKind::Decimal => {
+                        expr = self.consume_if(|c|
+                              !c.is_whitespace() && (c.is_ascii_digit() || c.is_identifier_first() || c == '.')
+                        ).unwrap_or_else(|| "");
 
+                        let column = start - line_start + 1;
+
+                        if !expr.is_integer() && !expr.is_floating() {
+                            return Err(LexerError::DigitAtIdentifierStart(file, line, column, String::from(expr)));
+                        }
+
+                        result.push(Token::new(
+                           if expr.is_integer()
+                            {TokenKind::IntegerLiteral(start_num, int_kind)}
+                           else
+                            {TokenKind::FloatingLiteral},
+                            line,
+                            column,
+                            expr,
+                        ));
+                    },
+                    IntegerLiteralKind::Binary => {
+                         expr = self.consume_if(|c|
+                              !c.is_whitespace() && (c == '0' || c == '1' || c.is_identifier_first())
+                         ).unwrap_or_else(|| "");
+
+                        let column = start - line_start - 1;
+
+                        if !expr.is_integer_bin() {
+                            return Err(LexerError::InvalidBinaryLiteral(file, line, column,
+                                format!("0b{}", expr)
+                            ));
+                        }
+
+                        result.push(Token::new(
+                            TokenKind::IntegerLiteral(start_num, int_kind),
+                            line,
+                            column,
+                            &self.current_source[start..start+expr.len()+2],
+                        ));
+                    }
+                    IntegerLiteralKind::Hexadecimal => {
+                         expr = self.consume_if(|c|
+                              !c.is_whitespace() && (c.is_ascii_digit() || matches!(c, 'a'..'f'|'A'..'F') || c.is_identifier_first())
+                         ).unwrap_or_else(|| "");
+
+                        let column = start - line_start - 1;
+
+                        if !expr.is_integer_hex() {
+                            return Err(LexerError::InvalidHexadecimalLiteral(file, line, column,
+                                format!("0x{}", expr)
+                            ));
+                        }
+
+                        result.push(Token::new(
+                            TokenKind::IntegerLiteral(start_num, int_kind),
+                            line,
+                            column,
+                            &self.current_source[start..start+expr.len()+2],
+                        ));
+                    }
+                }
                 continue;
             }
+
+            /*
+             * KEYWORDS & IDENTIFIERS
+             */
 
             if current.is_identifier_first() {
                 let start = self.pos;
@@ -536,6 +642,10 @@ impl<'a> Lexer<'a> {
 
                 return Err(LexerError::UnknownToken(file, line, start - line_start + 1, String::from(expr)));
             }
+
+            /*
+             * BINARY & UNARY OPERATORS
+             */
 
             if let Some(expr) = self.consume(2) {
                 let kind = expr.get_operator_kind();
@@ -700,8 +810,8 @@ mod tests {
         let tokens = lexer.tokenize("", "1234567890 123456_7890").unwrap_or_else(|e| panic!("{}", String::from(e)));
 
         let expected_tokens = vec![
-            Token::new(TokenKind::IntegerLiteral,1, 1,"1234567890"),
-            Token::new(TokenKind::IntegerLiteral,1, 12,"123456_7890"),
+            Token::new(TokenKind::IntegerLiteral(0, IntegerLiteralKind::Decimal),1, 1,"1234567890"),
+            Token::new(TokenKind::IntegerLiteral(0, IntegerLiteralKind::Decimal),1, 12,"123456_7890"),
         ];
 
         assert_eq!(tokens, expected_tokens);

@@ -19,7 +19,7 @@ proc main() {
     let condition = false;
 
     if condition && true {
-        let c = very_cool_function(1, 2);
+        let c = very_cool_function(0x12FFaaa, 0b1011);
         print("True!");
     }
 
