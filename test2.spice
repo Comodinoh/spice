@@ -1,0 +1,47 @@
+/*
+YOU CANNOT DECLARE GLOBAL VARIABLES LIKE YOU WOULD IN A FUNCTION
+YOU HAVE TO DECLARE THEM AS ZERO-ARGUMENTS LAMBDAS
+*/
+a: proc() -> int = || {
+    return 2;
+}
+
+add : proc(int, int) -> int = |a, b| {
+    return a + b;
+}
+
+add = |a, b| {
+    return a - b;
+}
+
+Person : record(string, string) = |name, surname|
+
+run {
+    a = || {
+        return 3;
+    }
+
+    person: Person = {name: "Ana", surname: "Popescu"};
+
+    test: int;
+
+    if a != 2 {
+        return;
+    }
+
+    minus: proc(int, string, Person) -> int = &add;
+
+    minus = |a, b, person| {
+        return a - b;
+    };
+    
+    test2 : int = minus(1, 2);
+
+
+    one: int = 2;
+    two: int = 2;
+
+    one = &two;
+
+    Print(add(one, two));
+}
