@@ -1,27 +1,25 @@
-/*
-YOU CANNOT DECLARE GLOBAL VARIABLES LIKE YOU WOULD IN A FUNCTION
-YOU HAVE TO DECLARE THEM AS ZERO-ARGUMENTS LAMBDAS
-*/
-a: proc() -> int = || {
-    return 2;
-}
+a: int = 2;
 
 add : proc(int, int) -> int = |a, b| {
     return a + b;
-}
+};
 
-add = |a, b| {
-    return a - b;
-}
+Person : record(string, string) = |name, surname|;
 
-Person : record(string, string) = |name, surname|
+test : proc()
+Table : table(Person);
 
 run {
-    a = || {
-        return 3;
-    }
+    person: record(string) = {"asd"};
 
-    person: Person = {name: "Ana", surname: "Popescu"};
+    table: Table;
+
+    // Inserare
+    table <- {name: "Ana", surname: "Popescu"};
+    
+    // Select
+    ana_table := table[name == "Ana"];
+    
 
     test: int;
 
@@ -29,19 +27,18 @@ run {
         return;
     }
 
-    minus: proc(int, string, Person) -> int = &add;
+    minus := add;
 
-    minus = |a, b, person| {
+    minus = |a, b| {
         return a - b;
     };
     
-    test2 : int = minus(1, 2);
+    test2 := minus(1, 2);
 
 
-    one: int = 2;
-    two: int = 2;
+    one := 2;
+    two := 2;
 
-    one = &two;
 
     Print(add(one, two));
 }
